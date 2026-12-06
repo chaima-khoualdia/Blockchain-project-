@@ -1,6 +1,6 @@
 # Diploma Verification System (DVS) on Hyperledger Fabric
 
-**Author:** _YOUR NAME_ · **Course:** _COURSE NAME_ · **Professor:** _PROFESSOR NAME_ · **Date:** _DATE_
+**Authors:** Ranim Aloui, Chaima Khoualdia, Tasnim BenDhia · **Course:** Blockchain Systems (IT440), Tunis Business School · **Professor:** Mariem Thaalbi · **Date:** December 2026
 
 A small university project. The Ministry of Higher Education registers universities, universities issue diploma credentials, and anyone on the channel can verify a diploma. No personal data is stored on the ledger.
 
@@ -97,6 +97,38 @@ The script stops with an error if any result is not the one expected. To stop th
 
 **Ordering service:** the script checks whether the installed `network.sh` supports `-bft`, which Fabric 3.x test-network does. If it does, it starts a BFT ordering service. If not, it uses the default Raft orderer and prints a message saying so.
 
+## Security audit
+
+After deployment the chaincode was frozen (the code in `chaincode/dvs` is the deployed version) and two contracts were audited: `CredentialRegistry` (`credential.go`) and `RevocationManager` (`revocation.go`). The full audit, with the code before and after each fix, is in the project report.
+
+| Activity | Tools | Result |
+|---|---|---|
+| AI auditing (4 adversarial scenarios per contract) | Cline, Kilo Code, Google Gemini | 8 / 8 scenarios blocked or handled. Best tool: **Cline** (code-grounded, ran the tests, no factual errors) |
+| Dynamic testing | `go test` | 12 / 12 unit tests pass |
+| Static analysis (SAST) | `gosec` | 0 issues in the 5 source files |
+| Dependency scan | `govulncheck` | 0 vulnerabilities in code the chaincode calls |
+| Manual threat analysis | -- | 5 design-level threats found that the tools did not report |
+
+Threats found and the proposed fixes (not applied to the deployed chaincode):
+
+| ID | Contract | Threat | Proposed fix |
+|---|---|---|---|
+| T1 | CredentialRegistry | Status and issuer disclosed to anyone who knows a credential ID | Return status only when the hash matches; `GetCredential` for issuer or Ministry only |
+| T2 | CredentialRegistry | Same diploma hash can be anchored again under a new ID (revocation bypass) | Index `HASH_<diplomaHash>`; refuse a hash already anchored |
+| T3 | RevocationManager | One identity can revoke a diploma alone, irreversibly | Two-person rule: `RevokeCredential` opens a request, `ConfirmRevocation` by a different identity |
+| T4 | RevocationManager | Unlimited suspend/reinstate cycles grow the history without bound | Cap of 50 history records per credential |
+| T5 | RevocationManager | History (reason codes, actors) readable by every member | `GetHistory` for issuer or Ministry only |
+
+Run the static tools yourself:
+
+```bash
+cd chaincode/dvs
+go install github.com/securego/gosec/v2/cmd/gosec@latest
+go install golang.org/x/vuln/cmd/govulncheck@latest
+gosec ./...
+govulncheck ./...
+```
+
 ## Project layout
 
 ```
@@ -119,5 +151,8 @@ scripts/demo.sh    end-to-end demo
 - The demo uses the test-network's default endorsement policy (majority), so every transaction is endorsed by both orgs.
 
 ## Future work
+
+- Keep a history of institution status changes (who suspended or re-activated a university, when, and why), the same way credentials have one. Today `SetInstitutionStatus` only overwrites the current status.
+- Release the hardened versions of `credential.go` and `revocation.go` proposed by the security audit (T1 to T5), with a unit test for each fix.
 
 - Keep a history of institution status changes (who suspended or re-activated a university, when, and why), the same way credentials have one. Today `SetInstitutionStatus` only overwrites the current status.
