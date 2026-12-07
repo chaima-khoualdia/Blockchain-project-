@@ -180,10 +180,10 @@ func TestRevokeWrongOrgRejectedMinistryAllowed(t *testing.T) {
 	l := withCredential(t)
 	ok(t, institutions.RegisterInstitution(l.as(ministry), otherUni, "Other University"))
 
-	fails(t, revocations.RevokeCredential(l.as(otherUni), credID, "FRAUD"), "access denied")
+	fails(t, revocations.RevokeCredential(l.as(otherUni), credID, "INVESTIGATION"), "access denied")
 	fails(t, revocations.RevokeCredential(l.as(university), credID, "made a mistake"), "invalid reasonCode")
 
-	ok(t, revocations.RevokeCredential(l.as(ministry), credID, "FRAUD"))
+	ok(t, revocations.RevokeCredential(l.as(ministry), credID, "INVESTIGATION"))
 	cred, err := credentials.GetCredential(l.as(ministry), credID)
 	ok(t, err)
 	if cred.Status != StatusRevoked {
@@ -195,16 +195,16 @@ func TestRevokeWrongOrgRejectedMinistryAllowed(t *testing.T) {
 func TestSuspendReinstateAndRevokedIsFinal(t *testing.T) {
 	l := withCredential(t)
 
-	fails(t, revocations.SuspendCredential(l.as(ministry), credID, "UNDER_REVIEW"), "access denied")
+	fails(t, revocations.SuspendCredential(l.as(ministry), credID, "INVESTIGATION"), "access denied")
 
-	ok(t, revocations.SuspendCredential(l.as(university), credID, "UNDER_REVIEW"))
-	fails(t, revocations.SuspendCredential(l.as(university), credID, "UNDER_REVIEW"), "expected ACTIVE")
+	ok(t, revocations.SuspendCredential(l.as(university), credID, "INVESTIGATION"))
+	fails(t, revocations.SuspendCredential(l.as(university), credID, "INVESTIGATION"), "expected ACTIVE")
 	ok(t, revocations.ReinstateCredential(l.as(university), credID))
 	fails(t, revocations.ReinstateCredential(l.as(university), credID), "expected SUSPENDED")
 
 	ok(t, revocations.RevokeCredential(l.as(university), credID, "ADMIN_ERROR"))
 	fails(t, revocations.ReinstateCredential(l.as(university), credID), "REVOKED is final")
-	fails(t, revocations.SuspendCredential(l.as(university), credID, "UNDER_REVIEW"), "REVOKED is final")
+	fails(t, revocations.SuspendCredential(l.as(university), credID, "INVESTIGATION"), "REVOKED is final")
 
 	history, err := revocations.GetHistory(l.as(otherUni), credID)
 	ok(t, err)
@@ -221,9 +221,9 @@ func TestSuspendReinstateAndRevokedIsFinal(t *testing.T) {
 func TestMinistryRevokesSuspendedCredential(t *testing.T) {
 	l := withCredential(t)
 
-	ok(t, revocations.SuspendCredential(l.as(university), credID, "UNDER_REVIEW"))
+	ok(t, revocations.SuspendCredential(l.as(university), credID, "INVESTIGATION"))
 	fails(t, revocations.ReinstateCredential(l.as(ministry), credID), "access denied")
-	ok(t, revocations.RevokeCredential(l.as(ministry), credID, "FRAUD"))
+	ok(t, revocations.RevokeCredential(l.as(ministry), credID, "INVESTIGATION"))
 
 	history, err := revocations.GetHistory(l.as(otherUni), credID)
 	ok(t, err)
@@ -231,4 +231,11 @@ func TestMinistryRevokesSuspendedCredential(t *testing.T) {
 	if h.Action != "REVOKE" || h.OldStatus != StatusSuspended || h.NewStatus != StatusRevoked || h.ActorMSP != ministry {
 		t.Fatalf("unexpected history record: %+v", h)
 	}
+}
+
+// M5: only the four fixed reason codes are accepted.
+func TestReasonCodeFixedList(t *testing.T) {
+	l := withCredential(t)
+	fails(t, revocations.RevokeCredential(l.as(university), credID, "FRAUD"), "invalid reasonCode")
+	ok(t, revocations.RevokeCredential(l.as(university), credID, "ADMIN_ERROR"))
 }

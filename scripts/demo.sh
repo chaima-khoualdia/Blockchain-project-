@@ -78,14 +78,23 @@ query() {
   peer chaincode query -C "$CHANNEL" -n "$CC_NAME" \
     -c "$(jq -nc --arg fn "$fn" '{function: $fn, Args: $ARGS.positional}' --args "$@")"
 }
-# verify HASH : prints VALID / REVOKED / SUSPENDED / NO MATCH
+# verify CRED_ID DIPLOMA_FILE SALT_FILE : asks the Ministry's and the University's peer,
+# prints the two raw answers to stderr and ONE verdict to stdout:
+#   INCONSISTENT / NO MATCH / ISSUER MISMATCH / VALID / REVOKED / SUSPENDED
+# Each identity switch runs in its own subshell, so it never leaks to the caller.
 verify() {
-  local result
-  result="$(query CredentialRegistry:VerifyCredential "$CRED_ID" "$1")"
-  echo "on-chain answer: $result" >&2
-  if [ "$(jq -r .match <<<"$result")" != "true" ]; then echo "NO MATCH"
-  elif [ "$(jq -r .status <<<"$result")" = "ACTIVE" ]; then echo "VALID"
-  else jq -r .status <<<"$result"
+  local cred_id="$1" diploma="$2" salt="$3" hash claimed r1 r2
+  hash="$(cat "$diploma" "$salt" | sha256sum | cut -d' ' -f1)"
+  claimed="$(jq -r '.issuerMsp // empty' "$diploma")"
+  r1="$(as_ministry;   query CredentialRegistry:VerifyCredential "$cred_id" "$hash" | grep '^{' | tail -n1)"
+  r2="$(as_university; query CredentialRegistry:VerifyCredential "$cred_id" "$hash" | grep '^{' | tail -n1)"
+  echo "Ministry   (peer0.org1) answer: $r1" >&2
+  echo "University (peer0.org2) answer: $r2" >&2
+  if [ "$(jq -cS . <<<"$r1")" != "$(jq -cS . <<<"$r2")" ]; then echo "INCONSISTENT"
+  elif [ "$(jq -r .match <<<"$r1")" != "true" ]; then echo "NO MATCH"
+  elif [ -z "$claimed" ] || [ "$claimed" != "$(jq -r '.issuerMsp // empty' <<<"$r1")" ]; then echo "ISSUER MISMATCH"
+  elif [ "$(jq -r .status <<<"$r1")" = "ACTIVE" ]; then echo "VALID"
+  else jq -r .status <<<"$r1"
   fi
 }
 expect() { # expect ACTUAL EXPECTED
@@ -103,7 +112,7 @@ step "4. University prepares the diploma off-chain and issues the credential"
 OFFCHAIN="$(mktemp -d)"
 CRED_ID="$(cat /proc/sys/kernel/random/uuid)"
 SALT="$(openssl rand -hex 32)"
-printf '%s' '{"student":"Jane Doe","dateOfBirth":"2001-04-12","programme":"CS-MSC","grade":"Distinction","year":2026}' > "$OFFCHAIN/diploma.json"
+printf '%s' '{"issuerMsp":"Org2MSP","institution":"Demo University","student":"Jane Doe","dateOfBirth":"2001-04-12","programme":"CS-MSC","grade":"Distinction","year":2026}' > "$OFFCHAIN/diploma.json"
 printf '%s' "$SALT" > "$OFFCHAIN/salt.txt"
 HASH="$(cat "$OFFCHAIN/diploma.json" "$OFFCHAIN/salt.txt" | sha256sum | cut -d' ' -f1)"
 echo "Off-chain files (kept by the university): $OFFCHAIN"
@@ -116,7 +125,7 @@ query CredentialRegistry:GetCredential "$CRED_ID" | jq .
 
 # ---------- 5. verify ----------
 step "5. An employer verifies the diploma they were given (diploma.json + salt)"
-expect "$(verify "$HASH")" "VALID"
+expect "$(verify "$CRED_ID" "$OFFCHAIN/diploma.json" "$OFFCHAIN/salt.txt")" "VALID"
 
 # ---------- 6. revoke ----------
 step "6. University revokes the credential (reason: ADMIN_ERROR)"
@@ -125,12 +134,23 @@ query RevocationManager:GetHistory "$CRED_ID" | jq .
 
 # ---------- 7. verify again ----------
 step "7. Verifying again"
-expect "$(verify "$HASH")" "REVOKED"
+expect "$(verify "$CRED_ID" "$OFFCHAIN/diploma.json" "$OFFCHAIN/salt.txt")" "REVOKED"
 
 # ---------- 8. tampered diploma ----------
 step "8. Someone changes the grade in the diploma JSON and tries to verify it"
 sed 's/"Distinction"/"First Class"/' "$OFFCHAIN/diploma.json" > "$OFFCHAIN/tampered.json"
-TAMPERED_HASH="$(cat "$OFFCHAIN/tampered.json" "$OFFCHAIN/salt.txt" | sha256sum | cut -d' ' -f1)"
-expect "$(verify "$TAMPERED_HASH")" "NO MATCH"
+expect "$(verify "$CRED_ID" "$OFFCHAIN/tampered.json" "$OFFCHAIN/salt.txt")" "NO MATCH"
+
+# ---------- 9. diploma that names another university ----------
+step "9. Diploma that names another university"
+CRED_ID2="$(cat /proc/sys/kernel/random/uuid)"
+openssl rand -hex 32 | tr -d '\n' > "$OFFCHAIN/salt2.txt"
+printf '%s' '{"issuerMsp":"Org3MSP","institution":"Tunis Business School","student":"John Roe","dateOfBirth":"2000-01-01","programme":"CS-MSC","grade":"Distinction","year":2026}' > "$OFFCHAIN/wrong-issuer.json"
+HASH2="$(cat "$OFFCHAIN/wrong-issuer.json" "$OFFCHAIN/salt2.txt" | sha256sum | cut -d' ' -f1)"
+echo "credentialId = $CRED_ID2"
+echo "diplomaHash  = $HASH2"
+as_university
+invoke CredentialRegistry:IssueCredential "$CRED_ID2" "$HASH2" CS-MSC
+expect "$(verify "$CRED_ID2" "$OFFCHAIN/wrong-issuer.json" "$OFFCHAIN/salt2.txt")" "ISSUER MISMATCH"
 
 step "Demo finished. Stop the network with: (cd $TN && ./network.sh down)"

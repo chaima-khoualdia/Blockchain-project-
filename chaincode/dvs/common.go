@@ -33,8 +33,14 @@ var (
 	uuidPattern          = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	sha256Pattern        = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	programmeCodePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
-	reasonCodePattern    = regexp.MustCompile(`^[A-Z][A-Z0-9_]{1,31}$`) // e.g. ADMIN_ERROR
 )
+
+var allowedReasonCodes = map[string]bool{
+	"ADMIN_ERROR":    true,
+	"ISSUANCE_ERROR": true,
+	"INVESTIGATION":  true,
+	"LEGAL_ORDER":    true,
+}
 
 // Institution is a registered organisation that may issue diplomas.
 type Institution struct {
@@ -54,7 +60,7 @@ type Credential struct {
 	IssuedAt      string `json:"issuedAt"`
 }
 
-// HistoryRecord describes one status change of a credential.
+// HistoryRecord describes one status change of a credential.k
 type HistoryRecord struct {
 	Action     string `json:"action"`
 	OldStatus  string `json:"oldStatus,omitempty" metadata:",optional"` // empty for ISSUE
@@ -197,8 +203,8 @@ func normaliseHash(hash string) (string, error) {
 }
 
 func validateReasonCode(code string) error {
-	if !reasonCodePattern.MatchString(code) {
-		return fmt.Errorf("invalid reasonCode %q: use a short uppercase code such as ADMIN_ERROR", code)
+	if !allowedReasonCodes[code] {
+		return fmt.Errorf("invalid reasonCode %q: must be ADMIN_ERROR, ISSUANCE_ERROR, INVESTIGATION or LEGAL_ORDER", code)
 	}
 	return nil
 }
